@@ -4,4 +4,10 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "numpy>=2.4.3",
+    "pgx>=2.6.0",
+    "torch>=2.10.0",
+    "wandb>=0.25.1",
+    "weave>=0.52.33",
+]
