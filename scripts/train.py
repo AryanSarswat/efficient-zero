@@ -12,11 +12,8 @@ OUTCOME_SCORE = {"win": 1, "draw": 0, "loss": -1}
 
 def config_to_dict(config) -> dict:
     """Extract all Config class attributes as a flat dict for wandb."""
-    return {
-        k: v
-        for k, v in vars(type(config)).items()
-        if not k.startswith("_") and not callable(v)
-    }
+    merged = {**vars(type(config)), **vars(config)}
+    return {k: v for k, v in merged.items() if not k.startswith("_") and not callable(v)}
 
 
 def policy_entropy(policy: np.ndarray) -> float:
@@ -37,13 +34,17 @@ def game_outcome(episode_reward: float) -> str:
 def main():
     config = Config()
 
+    env = ChessEnvironment(game_name=config.game_name)
+    initial_obs = env.reset()
+    config.observation_size = int(np.prod(initial_obs.shape))
+    config.action_size = env.action_space_size()
+
     wandb.init(
         project="efficientzero-chess",
         config=config_to_dict(config),
         notes="EfficientZero with Transformer reward predictor, categorical value/reward support",
     )
 
-    env = ChessEnvironment()
     agent = EfficientZeroAgent(config)
 
     # Rolling windows for win/draw/loss rates (last 100 completed games)
@@ -72,7 +73,7 @@ def main():
                 break
 
             action, policy, root_value = agent.act(
-                observation, legal_actions, config.temperature
+                observation, legal_actions, config.temperature, env=env
             )
             step_policy_entropies.append(policy_entropy(policy))
             step_legal_action_counts.append(len(legal_actions))

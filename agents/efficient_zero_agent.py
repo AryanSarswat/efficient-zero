@@ -53,8 +53,11 @@ class EfficientZeroAgent:
         observation: np.ndarray,
         legal_actions: List[int],
         temperature: float = 1.0,
+        env=None,
     ) -> Tuple[int, np.ndarray, float]:
         """Select an action using MCTS.
+
+        If env is provided, MCTS derives legal actions at each node from the env state.
 
         Returns:
             action: selected action index
@@ -62,8 +65,20 @@ class EfficientZeroAgent:
             root_value: MCTS root value estimate
         """
         self.network.eval()
+        root_state = None
+        transition_fn = None
+        legal_actions_fn = None
+        if env is not None:
+            root_state = env.state
+            transition_fn = env.step_state
+            legal_actions_fn = env.legal_actions
+
         visit_counts, action_probs, root_value = self.mcts.run(
-            observation, legal_actions
+            observation,
+            legal_actions,
+            root_state=root_state,
+            transition_fn=transition_fn,
+            legal_actions_fn=legal_actions_fn,
         )
 
         # Build full policy vector

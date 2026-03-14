@@ -1,7 +1,8 @@
 class Config:
     # Environment
-    observation_size = 8 * 8 * 12  # Example for chess (8x8 board, 12 channels)
-    action_size = 4672  # Example: chess has many possible moves; this is a placeholder
+    game_name = "chess"
+    observation_size = None  # Set at runtime from the pgx environment
+    action_size = None  # Set at runtime from the pgx environment
 
     # Network
     hidden_size = 512

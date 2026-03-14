@@ -2,7 +2,8 @@ import time
 import numpy as np
 import torch
 from configs.default_config import Config
-from models.efficientzero_net import EfficientZeroNet
+from environments.chess_env import ChessEnvironment
+from models.efficientzero_net import EfficientZeroNet, support_to_scalar
 from utils.mcts import MCTS
 
 
@@ -10,11 +11,21 @@ from utils.mcts import MCTS
 # Correctness assertions
 # ──────────────────────────────────────────────
 
+def ensure_config_sizes(config: Config):
+    if config.observation_size is None or config.action_size is None:
+        env = ChessEnvironment(game_name=config.game_name)
+        obs0 = env.reset()
+        config.observation_size = int(np.prod(obs0.shape))
+        config.action_size = env.action_space_size()
+
+
 def run_correctness_tests():
     print("=== Correctness Tests ===")
 
     config = Config()
     config.num_simulations = 10
+    ensure_config_sizes(config)
+
     network = EfficientZeroNet(config)
     network.eval()
     mcts = MCTS(network, config)
@@ -22,7 +33,7 @@ def run_correctness_tests():
     obs = np.random.rand(config.observation_size).astype(np.float32)
     legal_actions = list(np.random.choice(config.action_size, 20, replace=False))
 
-    visit_counts, action_probs = mcts.run(obs, legal_actions)
+    visit_counts, action_probs, _ = mcts.run(obs, legal_actions)
 
     # 1. Root visit count should equal num_simulations + 1 (initial + one per sim)
     root_visits = sum(visit_counts.values())
@@ -41,26 +52,34 @@ def run_correctness_tests():
 
     # 3. Tree depth > 1: at least one child should itself have children
     # We need access to the root node — run internal methods directly
-    root = mcts._create_root_node(obs, None, legal_actions)
-    mcts._add_dirichlet_noise(root, legal_actions)
+    root = mcts._create_root_node(obs, legal_actions)
+    mcts._add_dirichlet_noise(root)
     from utils.mcts import MinMaxStats
     min_max = MinMaxStats()
     for _ in range(20):
-        path, leaf, parent, action = mcts._select_leaf(root, legal_actions)
+        path, leaf, parent, action = mcts._select_leaf(root, min_max)
         if parent is not None:
             hidden_batch = parent.hidden_state.unsqueeze(0)
             action_batch = torch.tensor([action], dtype=torch.long)
+            reward_ctx = parent.reward_context.unsqueeze(0)
             with torch.no_grad():
-                next_hidden, reward, policy_logits, value = network.recurrent_inference(
-                    hidden_batch, action_batch
+                next_hidden, reward_logits, policy_logits, value_logits, next_reward_ctx = (
+                    network.recurrent_inference(hidden_batch, action_batch, reward_ctx)
                 )
             leaf.hidden_state = next_hidden.squeeze(0).detach()
-            leaf.reward = reward.item()
+            leaf.reward = support_to_scalar(
+                reward_logits, config.value_support_size
+            ).item()
+            leaf.reward_context = next_reward_ctx.squeeze(0).detach()
             priors = mcts._softmax(policy_logits.squeeze(0).cpu().numpy())
+            leaf.legal_actions = list(legal_actions)
             for a in legal_actions:
                 from utils.mcts import Node
                 leaf.children[a] = Node(prior=priors[a])
-            mcts._backpropagate(path, value.item(), min_max)
+            value = support_to_scalar(
+                value_logits, config.value_support_size
+            ).item()
+            mcts._backpropagate(path, value, min_max)
 
     has_depth_2 = False
     for a in legal_actions:
@@ -72,7 +91,7 @@ def run_correctness_tests():
     print("  [PASS] Tree depth > 1 (children have their own children)")
 
     # 4. Child hidden states differ from root hidden state (dynamics was called)
-    root2 = mcts._create_root_node(obs, None, legal_actions)
+    root2 = mcts._create_root_node(obs, legal_actions)
     root_hidden = root2.hidden_state.clone()
     parent2 = root2
     action2 = legal_actions[0]
@@ -81,7 +100,9 @@ def run_correctness_tests():
     hidden_batch = parent2.hidden_state.unsqueeze(0)
     action_batch = torch.tensor([action2], dtype=torch.long)
     with torch.no_grad():
-        next_hidden, _, _, _ = network.recurrent_inference(hidden_batch, action_batch)
+        next_hidden, _, _, _, _ = network.recurrent_inference(
+            hidden_batch, action_batch, parent2.reward_context.unsqueeze(0)
+        )
     child2.hidden_state = next_hidden.squeeze(0).detach()
 
     assert not torch.allclose(root_hidden, child2.hidden_state, atol=1e-6), (
@@ -103,6 +124,7 @@ def benchmark_mcts(config: Config, duration_seconds: int = 60):
     print(f"Temperature: {config.temperature}")
     print("-" * 40)
 
+    ensure_config_sizes(config)
     network = EfficientZeroNet(config)
     network.eval()
     mcts = MCTS(network, config)
@@ -151,6 +173,7 @@ def run_throughput_sweep():
     sim_counts = [1, 2, 3, 5, 10, 25, 50]
     config = Config()
     config.temperature = 1.0
+    ensure_config_sizes(config)
 
     results = []
 

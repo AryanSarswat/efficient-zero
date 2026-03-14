@@ -6,9 +6,11 @@ import jax
 
 
 class ChessEnvironment:
-    def __init__(self):
-        self.env = pgx.make("chess")
-        self._key = jax.random.key(0)
+    def __init__(self, game_name: str = "chess", seed: int = 0):
+        self.game_name = game_name
+        self.env = pgx.make(game_name)
+        self._key = jax.random.key(seed)
+        self.state: Optional[State] = None
 
     def reset(self) -> np.ndarray:
         """Reset the environment and return initial observation."""
@@ -24,13 +26,20 @@ class ChessEnvironment:
         info = {}
         return obs, reward, done, info
 
+    def step_state(self, state: State, action: int) -> State:
+        """Pure transition: return next state without touching internal state."""
+        return self.env.step(state, action)
+
     def _get_obs(self) -> np.ndarray:
         """Convert the current state to an observation."""
         return np.array(self.state.observation)
 
-    def legal_actions(self) -> list:
-        """Return legal actions in the current state."""
-        mask = self.state.legal_action_mask
+    def legal_actions(self, state: Optional[State] = None) -> list:
+        """Return legal actions in the given state (or current state if None)."""
+        state = self.state if state is None else state
+        if state is None:
+            return []
+        mask = state.legal_action_mask
         return list(np.where(mask == 1)[0])
 
     def action_space_size(self) -> int:
