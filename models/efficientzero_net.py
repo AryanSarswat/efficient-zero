@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Tuple, Optional
+from typing import Tuple, Optional, Dict
 
 
 def scalar_to_support(x: torch.Tensor, support_size: int) -> torch.Tensor:
@@ -35,6 +35,26 @@ def scalar_to_support(x: torch.Tensor, support_size: int) -> torch.Tensor:
     return target
 
 
+_SUPPORT_CACHE: Dict[Tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
+
+
+def _get_support(
+    logits: torch.Tensor, support_size: int
+) -> torch.Tensor:
+    key = (support_size, logits.device, logits.dtype)
+    support = _SUPPORT_CACHE.get(key)
+    expected_bins = 2 * support_size + 1
+    if support is None or support.numel() != expected_bins:
+        support = torch.arange(
+            -support_size,
+            support_size + 1,
+            dtype=logits.dtype,
+            device=logits.device,
+        )
+        _SUPPORT_CACHE[key] = support
+    return support
+
+
 def support_to_scalar(logits: torch.Tensor, support_size: int) -> torch.Tensor:
     """Convert categorical logits back to scalar expectation.
 
@@ -46,9 +66,7 @@ def support_to_scalar(logits: torch.Tensor, support_size: int) -> torch.Tensor:
         (...) scalar values
     """
     probs = torch.softmax(logits, dim=-1)
-    support = torch.arange(
-        -support_size, support_size + 1, dtype=torch.float32, device=logits.device
-    )
+    support = _get_support(logits, support_size)
     return (probs * support).sum(dim=-1)
 
 

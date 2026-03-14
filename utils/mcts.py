@@ -151,9 +151,9 @@ class MCTS:
                     leaf_actions = parent.legal_actions
                 leaf.legal_actions = list(leaf_actions)
 
-                priors = self._softmax(policy_logits.squeeze(0).cpu().numpy())
-                for a in leaf.legal_actions:
-                    leaf.children[a] = Node(prior=priors[a])
+                priors = self._policy_priors(policy_logits, leaf.legal_actions)
+                for i, a in enumerate(leaf.legal_actions):
+                    leaf.children[a] = Node(prior=float(priors[i]))
 
                 self._remove_virtual_loss(path)
                 self._backpropagate(path, value, min_max_stats)
@@ -188,9 +188,9 @@ class MCTS:
         root.hidden_state = hidden.squeeze(0).detach()
         root.reward_context = reward_context.squeeze(0).detach()  # (1, hidden_size)
 
-        priors = self._softmax(policy_logits.squeeze(0).cpu().numpy())
-        for a in legal_actions:
-            root.children[a] = Node(prior=priors[a])
+        priors = self._policy_priors(policy_logits, legal_actions)
+        for i, a in enumerate(legal_actions):
+            root.children[a] = Node(prior=float(priors[i]))
 
         root.visit_count += 1
         root.value_sum += value
@@ -297,6 +297,17 @@ class MCTS:
             probs = visit_counts / visit_counts.sum()
 
         return {a: float(probs[i]) for i, a in enumerate(root.legal_actions)}
+
+    def _policy_priors(
+        self, policy_logits: torch.Tensor, legal_actions: List[int]
+    ) -> np.ndarray:
+        """Compute priors over legal actions only (masked softmax)."""
+        if policy_logits.dim() == 2:
+            policy_logits = policy_logits.squeeze(0)
+        logits = policy_logits.detach().cpu().numpy()
+        legal_logits = logits[legal_actions]
+        exp_logits = np.exp(legal_logits - np.max(legal_logits))
+        return exp_logits / exp_logits.sum()
 
     def _softmax(self, x: np.ndarray) -> np.ndarray:
         exp_x = np.exp(x - np.max(x))

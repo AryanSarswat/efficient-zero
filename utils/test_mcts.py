@@ -53,6 +53,11 @@ def run_correctness_tests():
     # 3. Tree depth > 1: at least one child should itself have children
     # We need access to the root node — run internal methods directly
     root = mcts._create_root_node(obs, legal_actions)
+    prior_sum = sum(child.prior for child in root.children.values())
+    assert abs(prior_sum - 1.0) < 1e-5, (
+        f"Expected priors over legal actions to sum to 1, got {prior_sum}"
+    )
+    print("  [PASS] Root priors sum to 1 over legal actions")
     mcts._add_dirichlet_noise(root)
     from utils.mcts import MinMaxStats
     min_max = MinMaxStats()
@@ -71,11 +76,11 @@ def run_correctness_tests():
                 reward_logits, config.value_support_size
             ).item()
             leaf.reward_context = next_reward_ctx.squeeze(0).detach()
-            priors = mcts._softmax(policy_logits.squeeze(0).cpu().numpy())
+            priors = mcts._policy_priors(policy_logits.squeeze(0), legal_actions)
             leaf.legal_actions = list(legal_actions)
-            for a in legal_actions:
+            for i, a in enumerate(legal_actions):
                 from utils.mcts import Node
-                leaf.children[a] = Node(prior=priors[a])
+                leaf.children[a] = Node(prior=float(priors[i]))
             value = support_to_scalar(
                 value_logits, config.value_support_size
             ).item()
